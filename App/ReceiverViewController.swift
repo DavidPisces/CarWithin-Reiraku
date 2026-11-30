@@ -22,6 +22,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let receiverPicker = UIButton(type: .system)
     private var remoteTarget: TDSCarKitReceiverBrowser.Target?
     private let modeControl = UISegmentedControl(items: [CWL("接收其他设备"), CWL("本机 CarPlay"), CWL("投送到 iPad")])
+    private let phoneRoleControl = UISegmentedControl(items: [CWL("本机 CarPlay"), CWL("投送到 iPad")])
+    private let ipadRoleSummary = UILabel()
     private let nameField = UITextField()
     private let ipField = UITextField()
     private let ssidField = UITextField()
@@ -264,6 +266,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let bluetoothSetupSwitch = UISwitch()
     private var needsNetworkDetails: Bool { modeControl.selectedSegmentIndex != 0 || bluetoothSetupSwitch.isOn }
     private let startButton = UIButton(type: .system)
+    private let connectionSetupButton = UIButton(type: .system)
+    private let identitySetupButton = UIButton(type: .system)
     private let heading = UILabel()
     private let explanation = UILabel()
     private let statusLabel = UILabel()
@@ -427,6 +431,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var memoryTimer: Timer?
     private weak var updateSheet: UIViewController?
     private var updateSheetAutomatic = false
+    private static let browserPrivacyAcknowledgedKey = "browserLANPrivacyAcknowledged.v1"
     private static let projectURL = URL(string: "https://github.com/xmz28/CarWithin")!
     private static let releasesURL = projectURL.appendingPathComponent("releases")
     private static let authorURL = URL(string: "https://v.douyin.com/x64M2NbYj0A/")!
@@ -504,11 +509,24 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         channelField.keyboardType = .numberPad
         channelField.placeholder = CWL("默认 36，一般无需修改")
         bluetoothSetupSwitch.addTarget(self, action: #selector(modeChanged), for: .valueChanged)
-        modeControl.selectedSegmentIndex = UIDevice.current.userInterfaceIdiom == .phone ? 1 : 0
-        modeControl.isHidden = UIDevice.current.userInterfaceIdiom == .phone
-        modeControl.setEnabled(UIDevice.current.userInterfaceIdiom == .phone, forSegmentAt: 1)
-        modeControl.setEnabled(UIDevice.current.userInterfaceIdiom == .phone, forSegmentAt: 2)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let savedMode = UserDefaults.standard.object(forKey: "connectionMode") as? Int ?? 1
+            modeControl.selectedSegmentIndex = savedMode == 2 ? 2 : 1
+        } else {
+            // iPad is a receiving endpoint. Sending a CarPlay session to a second iPad is
+            // initiated from iPhone; keep the internal legacy mode index for the receiver.
+            modeControl.selectedSegmentIndex = 0
+        }
+        modeControl.isHidden = true
         modeControl.addTarget(self, action: #selector(modeChanged), for: .valueChanged)
+        phoneRoleControl.selectedSegmentIndex = modeControl.selectedSegmentIndex == 2 ? 1 : 0
+        phoneRoleControl.isHidden = UIDevice.current.userInterfaceIdiom != .phone
+        phoneRoleControl.addTarget(self, action: #selector(phoneRoleChanged), for: .valueChanged)
+        ipadRoleSummary.text = CWL("接收 iPhone 的 CarPlay")
+        ipadRoleSummary.font = .preferredFont(forTextStyle: .subheadline)
+        ipadRoleSummary.textColor = .secondaryLabel
+        ipadRoleSummary.numberOfLines = 0
+        ipadRoleSummary.isHidden = UIDevice.current.userInterfaceIdiom != .pad
         connectionHelp.font = .preferredFont(forTextStyle: .body)
         connectionHelp.textColor = .secondaryLabel; connectionHelp.numberOfLines = 0
         receiverPicker.configuration = .bordered(); receiverPicker.showsMenuAsPrimaryAction = true
@@ -535,7 +553,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         startupHint.numberOfLines = 0
         startupHint.adjustsFontForContentSizeCategory = true
         startupHint.isHidden = true
-        let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow, startupHint, connectionHelp, receiverPicker, networkSummary])
+        var heroSubviews: [UIView] = [titleStack]
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            heroSubviews.append(phoneRoleControl)
+        } else {
+            heroSubviews.append(ipadRoleSummary)
+        }
+        heroSubviews.append(contentsOf: [explanation, statusRow, startupHint, connectionHelp, receiverPicker, networkSummary])
+        let heroStack = UIStackView(arrangedSubviews: heroSubviews)
         heroStack.axis = .vertical; heroStack.spacing = 14
         heroStack.isLayoutMarginsRelativeArrangement = true
         heroStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 22, leading: 20, bottom: 22, trailing: 20)
@@ -555,6 +580,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         startButton.configuration?.image = UIImage(systemName: "play.fill")
         startButton.configuration?.imagePadding = 8
         startButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 18, leading: 24, bottom: 18, trailing: 24)
+        connectionSetupButton.configuration = .plain()
+        connectionSetupButton.setTitle(CWL("连接准备"), for: .normal)
+        connectionSetupButton.setImage(UIImage(systemName: "slider.horizontal.3"), for: .normal)
+        connectionSetupButton.addTarget(self, action: #selector(showConnectionSetup), for: .touchUpInside)
+        heroStack.addArrangedSubview(connectionSetupButton)
+
+        identitySetupButton.configuration = .tinted()
+        identitySetupButton.setTitle(CWL("配置 MFi 身份"), for: .normal)
+        identitySetupButton.setImage(UIImage(systemName: "key.horizontal.fill"), for: .normal)
+        identitySetupButton.addTarget(self, action: #selector(presentIdentityImportInstructions), for: .touchUpInside)
+        identitySetupButton.isHidden = true
+        heroStack.addArrangedSubview(identitySetupButton)
+
         heroStack.addArrangedSubview(startButton)
 
         let browserIcon = UIImageView(image: UIImage(systemName: "globe"))
@@ -1186,12 +1224,39 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             defaults.removeObject(forKey: "secureVideoOutputPort")
         }
     }
-    @objc private func videoOutputToggled() {
-        guard !running else { return }
+    private var hasAcknowledgedBrowserPrivacy: Bool {
+        UserDefaults.standard.bool(forKey: Self.browserPrivacyAcknowledgedKey)
+    }
+    private func presentBrowserPrivacyPrompt(continueAction: @escaping () -> Void) {
+        let prompt = UIAlertController(title: CWL("局域网接收没有登录保护"),
+            message: CWL("启用后，同一局域网中能访问该地址的设备无需登录即可查看 CarPlay 画面并发送触控操作。仅在可信 Wi-Fi 网络中使用；停止 CarPlay 会关闭接收。"),
+            preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: CWL("暂不开启"), style: .cancel))
+        prompt.addAction(UIAlertAction(title: CWL("继续开启"), style: .default) { _ in
+            UserDefaults.standard.set(true, forKey: Self.browserPrivacyAcknowledgedKey)
+            continueAction()
+        })
+        (settingsNavigation ?? self).present(prompt, animated: true)
+    }
+    private func applyVideoOutputToggle() {
         UserDefaults.standard.set(videoOutputSwitch.isOn, forKey: "videoOutputEnabled")
         refreshNetworkSummary()
         refreshVideoOutputSummary()
         reloadVisibleSettings()
+    }
+    @objc private func videoOutputToggled() {
+        guard !running else { return }
+        guard videoOutputSwitch.isOn, !hasAcknowledgedBrowserPrivacy else {
+            applyVideoOutputToggle()
+            return
+        }
+        videoOutputSwitch.setOn(false, animated: true)
+        reloadVisibleSettings()
+        presentBrowserPrivacyPrompt { [weak self] in
+            guard let self else { return }
+            self.videoOutputSwitch.setOn(true, animated: true)
+            self.applyVideoOutputToggle()
+        }
     }
     private var browserAddress: String? {
         return ReceiverConfiguration.wifiIPv4Address()
@@ -1700,9 +1765,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 log(CWL("已从内置资源载入 MFi 身份，ECDSA 自检通过"))
             }
             startButton.isEnabled = true
+            identitySetupButton.isHidden = true
             statusLabel.text = CWL("可以开始连接")
         } catch {
             identity = nil
+            identitySetupButton.isHidden = false
             statusLabel.text = CWL("尚未导入有效的 MFi 身份"); startButton.isEnabled = false
             log(CWL("请通过 Documents/IdentityImport 导入 certificate.p7b、leaf.cer 和 private.x963。错误：{1}", [String(describing: error.localizedDescription)]))
             if importing { saveIdentityImportResult("failure: \(error.localizedDescription)") }
@@ -1719,6 +1786,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     @objc private func toggleReceiver() {
         if running || waitingForNetwork { stop(); return }
+        if outputMode == .browser, videoOutputSwitch.isOn, !hasAcknowledgedBrowserPrivacy {
+            presentBrowserPrivacyPrompt { [weak self] in self?.toggleReceiver() }
+            return
+        }
         if !restartingAutomatically { networkRestartCount = 0 }
         clearStartupHint()
         updateCheckTask?.cancel()
@@ -1767,7 +1838,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
             guard saveSettings(config) else { return }
             if keepAliveSwitch.isOn { keepAlive.start() }
-            view.endEditing(true); running = true; modeControl.isEnabled = false; setEditing(false)
+            view.endEditing(true); running = true; modeControl.isEnabled = false; phoneRoleControl.isEnabled = false; setEditing(false)
             antBMS.recordingVehicleName = headUnitOutput.selectedTitle
             antBMS.setReceiving(true)
             receiverPicker.isEnabled = false; receiverBrowser.stop()
@@ -1802,7 +1873,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             // Waiting until willResignActive can fail to acquire an audio session on CarAudio.
             if keepAliveSwitch.isOn { keepAlive.start() }
             view.endEditing(true)
-            running = true; modeControl.isEnabled = false; setEditing(false)
+            running = true; modeControl.isEnabled = false; phoneRoleControl.isEnabled = false; setEditing(false)
             antBMS.recordingVehicleName = headUnitOutput.selectedTitle
             antBMS.setReceiving(true)
             startButton.setTitle(CWL("停止 CarPlay"), for: .normal)
@@ -1840,7 +1911,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         sessionHasVehicleButton = CarPlayInfo.vehicleButtonSize(in: config) != nil
         if keepAliveSwitch.isOn { keepAlive.start() }
         view.endEditing(true)
-        running = true; modeControl.isEnabled = false; setEditing(false)
+        running = true; modeControl.isEnabled = false; phoneRoleControl.isEnabled = false; setEditing(false)
         antBMS.recordingVehicleName = headUnitOutput.selectedTitle
         antBMS.setReceiving(true)
         startButton.setTitle(CWL("停止接收"), for: .normal)
@@ -1866,7 +1937,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     private func waitForLocalNetwork(waitingForVehicle: Bool) {
         waitingForNetwork = true
-        modeControl.isEnabled = false
+        modeControl.isEnabled = false; phoneRoleControl.isEnabled = false
         setEditing(false)
         startButton.setTitle(CWL("取消连接"), for: .normal)
         statusLabel.text = waitingForVehicle
@@ -1881,7 +1952,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 let address = self.localCarPlayAddress
                 if let address, address == candidate, UIApplication.shared.applicationState == .active {
                     self.waitingForNetwork = false
-                    self.modeControl.isEnabled = true
+                    self.modeControl.isEnabled = true; self.phoneRoleControl.isEnabled = true
                     self.setEditing(true)
                     self.restartingAutomatically = self.networkRestartCount > 0
                     self.toggleReceiver()
@@ -1967,7 +2038,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         displayedVideo = false; didRequestImmediatePiP = false
         receiver.onListening = nil; bluetooth.stop(); sameDevice.stop(); controlBrowser.stop(); receiver.stop()
         receiverBrowser.stop()
-        modeControl.isEnabled = true
+        modeControl.isEnabled = true; phoneRoleControl.isEnabled = true
         UIApplication.shared.isIdleTimerDisabled = false; setEditing(true)
         modeChanged()
         statusLabel.text = identity == nil ? CWL("需要导入 MFi 身份") : CWL("已停止")
@@ -2090,9 +2161,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
         }
     }
+    @objc private func phoneRoleChanged() {
+        guard UIDevice.current.userInterfaceIdiom == .phone, !running, !waitingForNetwork else { return }
+        modeControl.selectedSegmentIndex = phoneRoleControl.selectedSegmentIndex == 1 ? 2 : 1
+        modeChanged()
+    }
     @objc private func modeChanged() {
         ensureInstrumentAutoStartTimer()
-        if UIDevice.current.userInterfaceIdiom == .phone { modeControl.selectedSegmentIndex = 1 }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            modeControl.selectedSegmentIndex = phoneRoleControl.selectedSegmentIndex == 1 ? 2 : 1
+        } else {
+            modeControl.selectedSegmentIndex = 0
+        }
+        phoneRoleControl.isEnabled = !running && !waitingForNetwork
         UserDefaults.standard.set(modeControl.selectedSegmentIndex, forKey: "connectionMode")
         let local = modeControl.selectedSegmentIndex == 1
         let remote = modeControl.selectedSegmentIndex == 2
@@ -2121,6 +2202,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         refreshNetworkSummary()
         refreshVideoOutputSummary()
         startButton.isEnabled = identity != nil
+        identitySetupButton.isHidden = identity != nil
         startButton.configuration?.image = UIImage(systemName: "play.fill")
         startButton.setTitle(remote ? CWL("连接到 iPad") : local ? CWL("启动本机 CarPlay") : CWL("启动 CarPlay 接收屏"), for: .normal)
         statusLabel.text = identity == nil ? CWL("需要导入 MFi 身份") : remote ? CWL("请选择接收端") : CWL("准备就绪")
@@ -2632,10 +2714,13 @@ extension ReceiverViewController {
     }
 
     /// Shows settings and, when needed, takes the user to the relevant connection settings.
-    func revealSettings(wifi: Bool = false, output: Bool = false, vehicle: Bool = false) {
+    func revealSettings(wifi: Bool = false, output: Bool = false, vehicle: Bool = false, setup: Bool = false) {
         view.endEditing(true)
         if let navigation = settingsNavigation {
-            if wifi, activeWiFiForm == nil {
+            if setup {
+                navigation.popToRootViewController(animated: false)
+                navigation.pushViewController(connectionSetupPage(), animated: true)
+            } else if wifi, activeWiFiForm == nil {
                 navigation.popToRootViewController(animated: false)
                 navigation.pushViewController(wifiPage(), animated: true)
             }
@@ -2649,10 +2734,54 @@ extension ReceiverViewController {
             self?.settingsNavigation?.dismiss(animated: true) { self?.settingsDismissed() }
         })
         navigation.presentationController?.delegate = self
-        if wifi { navigation.pushViewController(wifiPage(), animated: false) }
-        if output { navigation.pushViewController(headUnitPage(), animated: false) }
+        if setup { navigation.pushViewController(connectionSetupPage(), animated: false) }
+        else if wifi { navigation.pushViewController(wifiPage(), animated: false) }
+        else if output { navigation.pushViewController(headUnitPage(), animated: false) }
         settingsNavigation = navigation
         present(navigation, animated: true)
+    }
+
+    @objc private func showConnectionSetup() { revealSettings(setup: true) }
+
+    @objc private func presentIdentityImportInstructions() {
+        let prompt = UIAlertController(title: CWL("需要 MFi 身份"),
+            message: CWL("公开源码不包含配件身份。若你已获授权使用自己的身份，请同时选择 certificate.p7b、leaf.cer 和 private.x963。导入后身份保存在此设备的 Keychain，私钥不会复制到 App Documents。请勿导入他人凭据或将私钥提交到公开仓库；构建说明见 SOURCE-BUILD.md。"),
+            preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        prompt.addAction(UIAlertAction(title: CWL("选择身份文件"), style: .default) { [weak self] _ in
+            self?.presentIdentityFilePicker()
+        })
+        (settingsNavigation ?? self).present(prompt, animated: true)
+    }
+
+    private func presentIdentityFilePicker() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
+        picker.allowsMultipleSelection = true
+        picker.restorationIdentifier = "CarWithin.MFiIdentityImport"
+        picker.delegate = self
+        (settingsNavigation ?? self).present(picker, animated: true)
+    }
+
+    private func importIdentityFiles(_ urls: [URL]) {
+        let required = Set(["certificate.p7b", "leaf.cer", "private.x963"])
+        guard urls.count == required.count, Set(urls.map(\.lastPathComponent)) == required else {
+            alert(CWL("身份文件不完整"), CWL("请一次选择 certificate.p7b、leaf.cer 和 private.x963 三个文件。"))
+            return
+        }
+        let access = urls.map { ($0, $0.startAccessingSecurityScopedResource()) }
+        defer { access.forEach { if $0.1 { $0.0.stopAccessingSecurityScopedResource() } } }
+        let files = Dictionary(uniqueKeysWithValues: urls.map { ($0.lastPathComponent, $0) })
+        do {
+            identity = try AccessoryIdentityStore.importIdentity(
+                certificateChainURL: files["certificate.p7b"]!,
+                leafCertificateURL: files["leaf.cer"]!,
+                privateKeyURL: files["private.x963"]!)
+            identitySetupButton.isHidden = true
+            modeChanged()
+            alert(CWL("身份导入成功"), CWL("身份已验证并保存到此设备的 Keychain。"))
+        } catch {
+            alert(CWL("身份导入失败"), error.localizedDescription)
+        }
     }
 
     fileprivate func settingsDismissed() {
@@ -2811,6 +2940,51 @@ extension ReceiverViewController {
     }
 
     // MARK: Root
+
+    private func connectionSetupPage() -> SettingsPageController {
+        page(CWL("连接准备")) { [unowned self] in
+            var sections: [SettingsSection] = []
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                sections.append(SettingsSection(CWL("1. 设备角色"), footer: CWL("iPad 当前作为接收端。请从 iPhone 选择“投送到 iPad”，两台设备连接同一 Wi-Fi。"), [
+                    .info(CWL("当前角色"), CWL("接收 iPhone 的 CarPlay")),
+                    .control(CWL("蓝牙引导"), icon: ("dot.radiowaves.right", .systemBlue), self.bluetoothSetupSwitch)
+                ]))
+            } else {
+                let role = self.modeControl.selectedSegmentIndex == 2 ? CWL("投送到 iPad") : CWL("本机 CarPlay")
+                sections.append(SettingsSection(CWL("1. 设备角色"), footer: CWL("可以在首页顶部切换使用方式。"), [
+                    .info(CWL("当前角色"), role)
+                ]))
+            }
+            if self.modeControl.selectedSegmentIndex == 2 {
+                sections.append(SettingsSection(CWL("2. 接收设备"), footer: CWL("接收端会在首页自动搜索。返回首页后选择一台 iPad；两台设备需连接同一 Wi-Fi。"), [
+                    .action(CWL("返回首页选择 iPad"), icon: ("ipad.and.iphone", .systemIndigo)) { [weak self] in
+                        guard let self else { return }
+                        self.settingsNavigation?.dismiss(animated: true) { self.settingsDismissed() }
+                    }
+                ]))
+            } else {
+                sections.append(SettingsSection(CWL("2. 输出目标"), footer: CWL("选择 CarPlay 画面要显示到哪里；车型和编码等高级选项可稍后调整。"), [
+                    .page(CWL("选择输出目标"), icon: ("point.3.connected.trianglepath.dotted", .systemIndigo), detail: { [unowned self] in self.headUnitOutput.selectedTitle }) { [unowned self] in self.outputModePage() }
+                ]))
+            }
+            let preset = WiFiPresetStore.selected()?.ssid
+            let networkDetail = preset ?? CWL("尚未保存网络")
+            sections.append(SettingsSection(CWL("3. 网络"), footer: CWL("网络名称显示的是已保存预设；请在 iOS 设置中确认设备已加入目标 Wi-Fi。"), [
+                .page(CWL("Wi-Fi 与网络"), icon: ("wifi", .systemBlue), detail: { networkDetail }) { [unowned self] in self.wifiPage() }
+            ]))
+            if self.identity == nil {
+                var row = SettingsRow.action(CWL("导入 MFi 身份"), icon: ("key.horizontal.fill", .systemOrange)) { [unowned self] in self.presentIdentityImportInstructions() }
+                row.subtitle = { CWL("源码构建可能需要配置获授权使用的配件身份。") }
+                sections.append(SettingsSection(CWL("4. 配件身份"), [row]))
+            } else {
+                sections.append(SettingsSection(CWL("4. 配件身份"), [
+                    .info(CWL("连接凭据"), CWL("已就绪"))
+                ]))
+            }
+            sections.append(SettingsSection(footer: CWL("准备完成后返回首页，点击启动。你可以随时回来修改连接目标或网络。"), []))
+            return sections
+        }
+    }
 
     fileprivate func rootSettingsPage() -> SettingsPageController {
         page(CWL("设置")) { [unowned self] in
@@ -3511,7 +3685,7 @@ extension ReceiverViewController {
         let controls: [SettingsRow] = [
             .control(CWL("局域网接收页"), icon: ("globe", .systemTeal), videoOutputSwitch)
         ]
-        let footer = videoOutputSwitch.isOn ? nil : CWL("开启后，同一局域网的浏览器可以查看并触控 CarPlay。")
+        let footer = CWL("开启后，同一局域网内能访问该地址的设备无需登录即可查看并控制 CarPlay。请仅在可信 Wi-Fi 网络中使用。")
         let browser = SettingsSection(footer: footer, controls)
         guard videoOutputSwitch.isOn else { return [browser] }
         var httpRows: [SettingsRow] = [.field(CWL("HTTP 端口"), videoOutputPortField), browserAddressRow(secure: false)]
@@ -3675,19 +3849,11 @@ extension ReceiverViewController {
         let automatic = SettingsSection(CWL("仪表自动启动（实验）"), footer: CWL("默认关闭。当前仅支持春风 5/6.2 寸：App 在前台、未运行且不在设置页面时，核对 PXC 投屏探测应答后启动。需先加入仪表 Wi-Fi 并填好本机 CarPlay 网络设置；不是后台唤醒。手动停止后，当前地址不再自动启动，可关闭再开启此开关重试。"), [
             .control(CWL("检测到春风仪表自动启动"), icon: ("bolt.car.fill", .systemOrange), instrumentAutoStartSwitch)
         ])
-        var sections = [automatic, SettingsSection(CWL("实验性功能"), footer: CWL("检查这台 iPhone 是否允许 App 发布本机 iAP2 配件端点（本机 CarPlay 的前提）。CarPlay 运行中不能测试。"), [
+        let sections = [automatic, SettingsSection(CWL("实验性功能"), footer: CWL("检查这台 iPhone 是否允许 App 发布本机 iAP2 配件端点（本机 CarPlay 的前提）。CarPlay 运行中不能测试。"), [
             .action(CWL("测试本机传输能力"), icon: ("checkmark.shield.fill", .systemPink), detail: { [unowned self] in self.statusLabel.text }) { [unowned self] in
                 self.testSameDeviceTransport()
             }
         ])]
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            sections.append(SettingsSection(CWL("iPad 模式"), footer: CWL("接收其他 iPhone 的 CarPlay，或把这台设备的 CarPlay 投送到另一台 iPad。"), [.view(modeControl)]))
-            if modeControl.selectedSegmentIndex == 0 {
-                sections.append(SettingsSection(footer: CWL("用蓝牙通知 iPhone 连接这块接收屏。"), [
-                    .control(CWL("蓝牙引导"), icon: ("dot.radiowaves.right", .systemBlue), bluetoothSetupSwitch)
-                ]))
-            }
-        }
         return sections
     }
 
@@ -3767,6 +3933,18 @@ extension ReceiverViewController {
 
 extension ReceiverViewController: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if controller.restorationIdentifier == "CarWithin.MFiIdentityImport" {
+            let importIdentity: () -> Void = { [weak self] in
+                guard let self else { return }
+                self.importIdentityFiles(urls)
+            }
+            if controller.presentingViewController != nil {
+                controller.dismiss(animated: true, completion: importIdentity)
+            } else {
+                DispatchQueue.main.async(execute: importIdentity)
+            }
+            return
+        }
         guard let url = urls.first, !running else { return }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
