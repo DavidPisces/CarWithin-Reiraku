@@ -22472,6 +22472,193 @@
         }
       }
     },
+    "已保存的 Wi-Fi" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved Wi-Fi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存的 Wi-Fi"
+          }
+        }
+      }
+    },
+    "轻点选用并填入上方字段；左滑删除已保存网络。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap a network to fill the fields above; swipe left to delete a saved network."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻点选用并填入上方字段；左滑删除已保存网络。"
+          }
+        }
+      }
+    },
+    "还没有保存的 Wi-Fi。点「添加 Wi-Fi」录入当前网络，之后切换网络可直接选用。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No saved Wi-Fi yet. Tap Add Wi-Fi to enter the current network; you can then select it when switching networks."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有保存的 Wi-Fi。点「添加 Wi-Fi」录入当前网络，之后切换网络可直接选用。"
+          }
+        }
+      }
+    },
+    "CarPlay 运行中不能切换网络。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You cannot switch networks while CarPlay is running."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CarPlay 运行中不能切换网络。"
+          }
+        }
+      }
+    },
+    "当前 Wi-Fi：{1}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current Wi-Fi: {1}"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前 Wi-Fi：{1}"
+          }
+        }
+      }
+    },
+    "请在「Wi-Fi 与网络」中添加或选择网络。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add or select a network in Wi-Fi & Network."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在「Wi-Fi 与网络」中添加或选择网络。"
+          }
+        }
+      }
+    },
+    "已保存 Wi-Fi“{1}”" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi “{1}” saved"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存 Wi-Fi“{1}”"
+          }
+        }
+      }
+    },
+    "保存 Wi-Fi 失败：{1}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save Wi-Fi: {1}"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存 Wi-Fi 失败：{1}"
+          }
+        }
+      }
+    },
+    "已删除 Wi-Fi“{1}”" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi “{1}” deleted"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已删除 Wi-Fi“{1}”"
+          }
+        }
+      }
+    },
+    "无法删除 Wi-Fi：{1}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not delete Wi-Fi: {1}"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法删除 Wi-Fi：{1}"
+          }
+        }
+      }
+    },
+    "回到 CarWithin，在「Wi-Fi 与网络」选择刚连的网络；第一次用点「添加 Wi-Fi」录入。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return to CarWithin and select the network you just joined in Wi-Fi & Network; for the first time, tap Add Wi-Fi to enter it."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到 CarWithin，在「Wi-Fi 与网络」选择刚连的网络；第一次用点「添加 Wi-Fi」录入。"
+          }
+        }
+      }
+    },
     "调试与日志保留" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22655,6 +22842,125 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "开启调试模式后，每条日志同步写入存储，崩溃前的内容不容易丢；每次启动会单独保留一份会话日志，未正常结束的会话标记为 crashed。关闭时仍保留最近几次会话，但写入是异步的。导出诊断日志会包含所有已保留会话。"
+          }
+        }
+      }
+    },
+    "返回自动保存。输出模式会绑定到当前 Wi-Fi，同名网络会更新原预设，兼容信道通常保持 36。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Going back saves automatically. The output mode is bound to the current Wi-Fi; an existing network with the same name is updated. Keep the compatibility channel at 36 unless needed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回自动保存。输出模式会绑定到当前 Wi-Fi，同名网络会更新原预设，兼容信道通常保持 36。"
+          }
+        }
+      }
+    },
+    "轻点选用并填入上方字段；输出模式会随网络一起切换，左滑删除已保存网络。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap a network to fill the fields above; its output mode switches with it. Swipe left to delete a saved network."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻点选用并填入上方字段；输出模式会随网络一起切换，左滑删除已保存网络。"
+          }
+        }
+      }
+    },
+    "输出模式" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Output Mode"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输出模式"
+          }
+        }
+      }
+    },
+    "通用" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "General"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通用"
+          }
+        }
+      }
+    },
+    "停止当前会话后才能切换输出模式。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop the current session before changing the output mode."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止当前会话后才能切换输出模式。"
+          }
+        }
+      }
+    },
+    "输出模式会随当前 Wi-Fi 保存；切换已保存网络时会一并切换。后续适配的车型会继续加入此页。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The output mode is saved with the current Wi-Fi and switches with saved networks. More vehicle profiles will be added to this page."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输出模式会随当前 Wi-Fi 保存；切换已保存网络时会一并切换。后续适配的车型会继续加入此页。"
+          }
+        }
+      }
+    },
+    "车机连同一个 Wi-Fi。在「输出模式」选浏览器，启动 CarPlay，再用车机打开首页显示的 HTTP 地址。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect the vehicle display to the same Wi-Fi, choose Browser under Output Mode, start CarPlay, then open the HTTP address shown in the app on the vehicle display."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "车机连同一个 Wi-Fi。在「输出模式」选浏览器，启动 CarPlay，再用车机打开首页显示的 HTTP 地址。"
           }
         }
       }

@@ -344,6 +344,23 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         var cfmoto: Bool { self == .cfmoto5 || self == .cfmoto62 }
         var usesInstrumentWiFi: Bool { motorcycleProfile != nil || cfmoto || self == .tailing || zeehoProfile != nil || ninebotMode != nil }
     }
+
+    /// Menu/page grouping is shared so a new instrument only needs to be added here.
+    private var headUnitOutputGroups: [(String, [HeadUnitOutput])] {
+        [
+            (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
+            (CWL("台铃"), [.tailing]),
+            (CWL("极核"), [.zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i]),
+            (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR]),
+            (CWL("首驱"), [.shouqu]),
+            (CWL("贝纳利"), [.benelliTRK]), (CWL("无极"), [.vogeDS800X]),
+            (CWL("升仕"), [.zontes368E, .zontes368G, .zontes703RR]),
+            (CWL("钱江"), [.qjSRT550]), (CWL("凯越"), [.kove625X, .koveInstrument, .kove450Rally, .kove800X]),
+            (CWL("摩托莫里尼"), [.moriniXCape1200])
+        ]
+    }
+    private var genericOutputModes: [HeadUnitOutput] { [.browser, .carLife, .airPlay] }
+
     private var airPlayStreamID: UUID?
     private var airPlayStreamURL: URL?
     private var airPlayPlayer: AVPlayer?
@@ -436,8 +453,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             revealSettings()
             let arguments = ProcessInfo.processInfo.arguments
             let pages: [String: () -> UIViewController] = [
-                "display": displayPage, "screens": screensPage, "wifi": wifiPage, "presets": presetsPage,
-                "vehicle": vehiclePage, "sound": soundPage, "output": headUnitPage,
+                "display": displayPage, "screens": screensPage, "wifi": wifiPage, "presets": wifiPage,
+                "vehicle": vehiclePage, "sound": soundPage, "output": headUnitPage, "modes": outputModePage,
                 "tailing": { [unowned self] in self.headUnitOutput.selectedSegmentIndex = HeadUnitOutput.tailing.menuIndex; self.refreshVideoOutputSummary(); return self.headUnitPage() },
                 "web": headUnitPage, "log": logPage, "lab": diagnosticsPage, "about": aboutPage,
                 "usage": usagePage, "updates": aboutPage, "https": httpsSettingsPage,
@@ -935,7 +952,23 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         passwordField.text = ""
         passwordLoadedForSSID = nil
         loadWiFiPassword()
+        applyPresetOutput(preset)
         refreshWiFiPresetMenu(); refreshNetworkSummary()
+    }
+
+    /// Selecting a saved Wi-Fi also restores the output mode last used with that network. Legacy
+    /// presets have no mode yet; bind the current one so the next switch is deterministic.
+    private func applyPresetOutput(_ preset: WiFiPreset) {
+        guard let raw = preset.outputMode, let mode = HeadUnitOutput(rawValue: raw) else {
+            WiFiPresetStore.setOutputMode(outputMode.rawValue, for: preset.ssid)
+            return
+        }
+        if outputMode != mode {
+            headUnitOutput.selectedSegmentIndex = mode.menuIndex
+            headUnitOutputChanged()
+        } else {
+            WiFiPresetStore.setOutputMode(mode.rawValue, for: preset.ssid)
+        }
     }
     private func saveCurrentWiFiPreset() -> Bool {
         let ssid = ssidField.text ?? ""
@@ -950,12 +983,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         do {
             try WiFiCredentials.save(password, for: ssid)
-            WiFiPresetStore.upsert(ssid: ssid, channel: channel, isOpen: openNetworkSwitch.isOn)
+            WiFiPresetStore.upsert(ssid: ssid, channel: channel, isOpen: openNetworkSwitch.isOn, outputMode: outputMode.rawValue)
             passwordStatus.text = WiFiCredentials.isTemporary(for: ssid)
-                ? WiFiCredentials.temporaryNotice : CWL("已保存 Wi-Fi 预设“{1}”", [String(describing: ssid)])
+                ? WiFiCredentials.temporaryNotice : CWL("已保存 Wi-Fi“{1}”", [String(describing: ssid)])
             refreshWiFiPresetMenu()
             return true
-        } catch { passwordStatus.text = CWL("保存 Wi-Fi 预设失败：{1}", [String(describing: error.localizedDescription)]); return false }
+        } catch { passwordStatus.text = CWL("保存 Wi-Fi 失败：{1}", [String(describing: error.localizedDescription)]); return false }
     }
     @objc private func displaySettingChanged() {
         guard !running else { return }
@@ -1525,9 +1558,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let name = ssidField.text ?? ""
         connectionHelp.isHidden = false
         if needsNetworkDetails, !name.isEmpty {
-            networkSummary.text = CWL("CarPlay Wi-Fi 预设：{1}", [String(describing: name)])
+            networkSummary.text = CWL("当前 Wi-Fi：{1}", [String(describing: name)])
         } else if needsNetworkDetails {
-            networkSummary.text = CWL("请在设置中添加或选择 Wi-Fi 预设。")
+            networkSummary.text = CWL("请在「Wi-Fi 与网络」中添加或选择网络。")
         } else {
             networkSummary.text = CWL("让两台设备连接同一个 Wi-Fi。")
         }
@@ -1541,7 +1574,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     private func refreshCurrentNetwork(requestPermission: Bool) {
         guard canDetectWiFiName, !running, !waitingForNetwork, !fetchingNetwork, needsNetworkDetails,
-              requestPermission || (activeWiFiForm == nil && (ssidField.text ?? "").isEmpty) else { return }
+              requestPermission || activeWiFiForm == nil else { return }
         let authorization = locationManager.authorizationStatus
         if authorization == .notDetermined, requestPermission {
             awaitingNetworkPermission = true; locationManager.requestWhenInUseAuthorization(); return
@@ -1568,6 +1601,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                     }
                     return
                 }
+                // The current Wi-Fi wins: if it has a saved preset, switch both the network
+                // fields and the output mode. If it is unknown and the user did not explicitly
+                // ask to read it, keep their chosen preset rather than clobbering it on launch.
+                if let preset = WiFiPresetStore.presets().first(where: { $0.ssid == network.ssid }) {
+                    self.applyWiFiPreset(preset)
+                    return
+                }
+                guard requestPermission || previousSSID?.isEmpty != false else { return }
                 if self.ssidField.text != network.ssid {
                     self.ssidField.text = network.ssid; self.networkNameChanged(); self.loadWiFiPassword()
                 }
@@ -1588,8 +1629,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 passwordLoadedForSSID = nil
                 refreshWiFiPresetMenu(); refreshNetworkSummary()
             }
-            passwordStatus.text = CWL("已删除 Wi-Fi 预设“{1}”", [String(describing: ssid)])
-        } catch { passwordStatus.text = CWL("无法删除 Wi-Fi 预设：{1}", [String(describing: error.localizedDescription)]) }
+            passwordStatus.text = CWL("已删除 Wi-Fi“{1}”", [String(describing: ssid)])
+        } catch { passwordStatus.text = CWL("无法删除 Wi-Fi：{1}", [String(describing: error.localizedDescription)]) }
     }
     private func saveSettings(_ config: ReceiverConfiguration) -> Bool {
         let saveWiFi = needsNetworkDetails
@@ -1599,7 +1640,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             passwordStatus.text = WiFiCredentials.savedMessage(for: config.ssid)
             UserDefaults.standard.set(config.ssid, forKey: "wifiSSID")
             UserDefaults.standard.set(Int(config.wifiChannel), forKey: "wifiChannel")
-            WiFiPresetStore.upsert(ssid: config.ssid, channel: config.wifiChannel, isOpen: openNetworkSwitch.isOn)
+            WiFiPresetStore.upsert(ssid: config.ssid, channel: config.wifiChannel, isOpen: openNetworkSwitch.isOn, outputMode: outputMode.rawValue)
             refreshWiFiPresetMenu()
         }
         audioSettingChanged()
@@ -2338,17 +2379,7 @@ extension ReceiverViewController {
     /// Initial values and change handlers for every setting control. The controls live on the
     /// settings pages; the rest of this controller reads them directly.
     fileprivate func configureSettingsControls() {
-        let brands: [(String, [HeadUnitOutput])] = [
-            (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
-            (CWL("台铃"), [.tailing]),
-            (CWL("极核"), [.zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i]),
-            (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR]),
-            (CWL("首驱"), [.shouqu]),
-            (CWL("贝纳利"), [.benelliTRK]), (CWL("无极"), [.vogeDS800X]),
-            (CWL("升仕"), [.zontes368E, .zontes368G, .zontes703RR]),
-            (CWL("钱江"), [.qjSRT550]), (CWL("凯越"), [.kove625X, .koveInstrument, .kove450Rally, .kove800X]),
-            (CWL("摩托莫里尼"), [.moriniXCape1200])
-        ]
+        let brands = headUnitOutputGroups
         headUnitOutput.groups = brands.map { ChoiceMenu.Group(title: $0.0, indices: $0.1.map(\.menuIndex)) }
 
         instrumentAutoStartSwitch.isOn = UserDefaults.standard.bool(forKey: "experimentalInstrumentAutoStart")
@@ -2408,7 +2439,10 @@ extension ReceiverViewController {
         let previousOutput = defaults.object(forKey: "headUnitOutput") as? Int
         let legacyOutput: HeadUnitOutput = defaults.bool(forKey: "carLifeEnabled") ? .carLife : .browser
         let migratedOutput = previousOutput.map { $0 == 1 ? HeadUnitOutput.carLife : .browser } ?? legacyOutput
-        headUnitOutput.selectedSegmentIndex = (savedOutput.flatMap(HeadUnitOutput.init(rawValue:)) ?? migratedOutput).menuIndex
+        // The selected Wi-Fi owns its output mode; the global value is only a fallback for
+        // presets saved before this association existed, or for a manually typed SSID.
+        let presetOutput = WiFiPresetStore.selected()?.outputMode.flatMap(HeadUnitOutput.init(rawValue:))
+        headUnitOutput.selectedSegmentIndex = (presetOutput ?? savedOutput.flatMap(HeadUnitOutput.init(rawValue:)) ?? migratedOutput).menuIndex
         headUnitOutput.addTarget(self, action: #selector(headUnitOutputChanged), for: .valueChanged)
         for (field, key) in [(zeehoAddressField, "zeehoAddress"), (zeehoSEPlusAddressField, "zeehoSEPlusAddress")] {
             field.text = defaults.string(forKey: key) ?? "192.168.0.1"
@@ -2580,6 +2614,10 @@ extension ReceiverViewController {
         motorcycleScanGeneration += 1; motorcycleScanner?.stop(); motorcycleScanner = nil
         loadMotorcycleAddress()
         saveHeadUnitOutput()
+        let ssid = (ssidField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ssid.isEmpty, WiFiPresetStore.presets().contains(where: { $0.ssid == ssid }) {
+            WiFiPresetStore.setOutputMode(outputMode.rawValue, for: ssid)
+        }
         refreshNetworkSummary()
         refreshVideoOutputSummary()
         updateVideoAspect()
@@ -2658,11 +2696,11 @@ extension ReceiverViewController {
                     .guide(CWL("让 iPhone 加入 Wi-Fi"), icon: ("wifi", .systemBlue),
                            CWL("路由器、车机 Wi-Fi 或另一台手机的热点都可以。有网、没网都能投屏。运行 CarWithin 的 iPhone 需要实际加入 Wi-Fi，自己开热点不能代替这一步。")),
                     .guide(CWL("选择同名预设"), icon: ("list.bullet", .systemBlue),
-                           CWL("回到 CarWithin，在「Wi-Fi 预设」选择刚连的网络。第一次用，在「Wi-Fi 与网络」添加。"))
+                           CWL("回到 CarWithin，在「Wi-Fi 与网络」选择刚连的网络；第一次用点「添加 Wi-Fi」录入。"))
                 ]),
                 SettingsSection(CWL("2. 选一种输出"), [
                     .guide(CWL("浏览器"), icon: ("globe", .systemTeal),
-                           CWL("车机连同一个 Wi-Fi。在「当前输出」选浏览器，启动 CarPlay，再用车机打开首页显示的 HTTP 地址。")),
+                           CWL("车机连同一个 Wi-Fi。在「输出模式」选浏览器，启动 CarPlay，再用车机打开首页显示的 HTTP 地址。")),
                     .guide(CWL("车机或仪表"), icon: ("car.fill", .systemIndigo),
                            CWL("使用仪表时先加入仪表 Wi-Fi，再按首页连接卡的顺序操作。CarLife 先打开车机上的 CarLife；AirPlay 在首页选接收设备。"))
                 ]),
@@ -2781,11 +2819,10 @@ extension ReceiverViewController {
             ]
             if needsNetworkDetails {
                 connection.append(.page(CWL("Wi-Fi 与网络"), icon: ("wifi", .systemBlue), detail: { [unowned self] in
-                    self.running || self.waitingForNetwork ? nil : CWL("添加")
-                }) { [unowned self] in self.wifiForm(adding: true) })
+                    self.running || self.waitingForNetwork ? WiFiPresetStore.selected()?.ssid : (WiFiPresetStore.selected()?.ssid ?? CWL("添加"))
+                }) { [unowned self] in self.wifiPage() })
             }
-            connection.append(.page(CWL("Wi-Fi 预设"), icon: ("list.bullet", .systemBlue), detail: { WiFiPresetStore.selected()?.ssid ?? CWL("未选择") }) { [unowned self] in self.presetsPage() })
-            connection.append(.control(CWL("当前输出"), icon: ("point.3.connected.trianglepath.dotted", .systemIndigo), headUnitOutput))
+            connection.append(.page(CWL("输出模式"), icon: ("point.3.connected.trianglepath.dotted", .systemIndigo), detail: { [unowned self] in self.headUnitOutput.selectedTitle }) { [unowned self] in self.outputModePage() })
             connection.append(.page(CWL("输出设置"), icon: ("slider.horizontal.3", .systemGray)) { [unowned self] in self.headUnitPage() })
             if outputMode == .browser {
                 connection.append(.page(CWL("HTTPS 设置"), icon: ("lock.shield", .systemBlue)) { [unowned self] in self.httpsSettingsPage() })
@@ -3086,14 +3123,14 @@ extension ReceiverViewController {
             openNetworkSwitch.isOn = false; passwordLoadedForSSID = nil; passwordStatus.text = nil
         }
         activeWiFiForm = form
-        let title = isAdding ? CWL("添加 Wi-Fi") : editable ? CWL("编辑 Wi-Fi") : CWL("Wi-Fi 与网络")
+        let title = isAdding ? CWL("添加 Wi-Fi") : CWL("Wi-Fi 与网络")
         let controller = page(title) { [unowned self] in
-            var current: [SettingsRow] = []
+            var sections: [SettingsSection] = []
             if canDetectWiFiName && editable {
-                current.append(.action(CWL("读取当前 Wi-Fi"), icon: ("antenna.radiowaves.left.and.right", .systemBlue)) { [unowned self] in
+                sections.append(SettingsSection([.action(CWL("读取当前 Wi-Fi"), icon: ("antenna.radiowaves.left.and.right", .systemBlue)) { [unowned self] in
                     guard !self.running else { return }
                     self.detectNetwork()
-                })
+                }]))
             }
             var fields: [SettingsRow] = []
             if modeControl.selectedSegmentIndex == 0 {
@@ -3105,10 +3142,11 @@ extension ReceiverViewController {
                 .control(CWL("开放网络（无密码）"), openNetworkSwitch),
                 .field(CWL("兼容信道"), channelField, placeholder: "36")
             ]
-            var sections: [SettingsSection] = []
-            if !current.isEmpty { sections.append(SettingsSection(current)) }
-            sections.append(SettingsSection(footer: editingLockedFooter ?? CWL("返回自动保存。同名网络会更新原预设，兼容信道通常保持 36。"), fields))
-            if editable, passwordStatus.text?.isEmpty == false { sections.append(SettingsSection([.note(passwordStatus)])) }
+            sections.append(SettingsSection(footer: editingLockedFooter ?? CWL("返回自动保存。输出模式会绑定到当前 Wi-Fi，同名网络会更新原预设，兼容信道通常保持 36。"), fields))
+            if editable, let status = passwordStatus.text, !status.isEmpty {
+                sections.append(SettingsSection([.note(passwordStatus)]))
+            }
+            if !isAdding { sections.append(self.savedWiFiSection(editable: editable)) }
             return sections
         }
         controller.onLeave = { [weak self] in
@@ -3139,46 +3177,87 @@ extension ReceiverViewController {
         return controller
     }
 
-    /// Select, edit or remove a saved Wi-Fi preset.
-    fileprivate func presetsPage() -> SettingsPageController {
-        page(CWL("Wi-Fi 预设")) { [unowned self] in
-            let presets = WiFiPresetStore.presets()
-            let editable = !running && !waitingForNetwork
-            guard !presets.isEmpty else {
-                return [SettingsSection(footer: editable ? CWL("添加预设后，切换网络时可直接选用。") : editingLockedFooter, editable ? [
-                    .page(CWL("添加 Wi-Fi"), icon: ("plus", .systemBlue)) { [unowned self] in self.wifiForm(adding: true) }
-                ] : [])]
+    /// Saved networks live on the same page as the current Wi-Fi fields: selecting a row fills
+    /// the fields above, and the add row pushes a temporary add form so the current values are
+    /// never cleared accidentally.
+    private func savedWiFiSection(editable: Bool) -> SettingsSection {
+        let presets = WiFiPresetStore.presets()
+        var rows: [SettingsRow] = []
+        if editable {
+            rows.append(.page(CWL("添加 Wi-Fi"), icon: ("plus", .systemBlue)) { [unowned self] in
+                self.wifiForm(adding: true)
+            })
+        }
+        for preset in presets {
+            var row = SettingsRow.action(preset.ssid) { [unowned self] in
+                if editable { self.applyWiFiPreset(preset) }
             }
-            let rows = presets.map { preset in
-                var row = SettingsRow.action(preset.ssid) { [unowned self] in if editable { self.applyWiFiPreset(preset) } }
-                if preset.isOpen { row.subtitle = { CWL("开放网络") } }
-                row.checked = { WiFiPresetStore.selected()?.ssid == preset.ssid }
-                row.onDelete = { [unowned self] in
-                    guard !self.running else { return }
-                    do { try WiFiCredentials.forget(preset.ssid) }
-                    catch { self.alert(CWL("删除失败"), CWL("无法删除保存的密码，请重试。")); return }
-                    WiFiPresetStore.remove(preset.ssid)
-                    if self.ssidField.text == preset.ssid {
-                        if let next = WiFiPresetStore.selected() { self.applyWiFiPreset(next) }
-                        else {
-                            self.ssidField.text = ""; self.passwordField.text = ""
-                            self.passwordLoadedForSSID = nil; self.openNetworkSwitch.isOn = false
-                            self.refreshNetworkSummary()
-                        }
+            var details: [String] = []
+            if let raw = preset.outputMode, let mode = HeadUnitOutput(rawValue: raw) { details.append(mode.title) }
+            if preset.isOpen { details.append(CWL("开放网络")) }
+            if !details.isEmpty { row.subtitle = { details.joined(separator: " · ") } }
+            row.checked = { WiFiPresetStore.selected()?.ssid == preset.ssid }
+            row.onDelete = { [unowned self] in
+                guard !self.running else { return }
+                do { try WiFiCredentials.forget(preset.ssid) }
+                catch { self.alert(CWL("删除失败"), CWL("无法删除保存的密码，请重试。")); return }
+                WiFiPresetStore.remove(preset.ssid)
+                if self.ssidField.text == preset.ssid {
+                    if let next = WiFiPresetStore.selected() { self.applyWiFiPreset(next) }
+                    else {
+                        self.ssidField.text = ""; self.passwordField.text = ""
+                        self.passwordLoadedForSSID = nil; self.openNetworkSwitch.isOn = false
+                        self.refreshNetworkSummary()
                     }
                 }
-                if !editable { row.onDelete = nil }
-                return row
             }
-            var sections = [SettingsSection(footer: editable ? CWL("轻点选用，左滑后确认删除。") : editingLockedFooter, rows)]
-            if editable {
-                sections.append(SettingsSection([.page(CWL("编辑当前预设"), icon: ("pencil", .systemBlue)) { [unowned self] in self.wifiPage() }]))
+            if !editable { row.onDelete = nil }
+            rows.append(row)
+        }
+        let footer: String
+        if !editable {
+            footer = editingLockedFooter ?? CWL("CarPlay 运行中不能切换网络。")
+        } else if presets.isEmpty {
+            footer = CWL("还没有保存的 Wi-Fi。点「添加 Wi-Fi」录入当前网络，之后切换网络可直接选用。")
+        } else {
+            footer = CWL("轻点选用并填入上方字段；输出模式会随网络一起切换，左滑删除已保存网络。")
+        }
+        return SettingsSection(CWL("已保存的 Wi-Fi"), footer: footer, rows)
+    }
+
+    // MARK: 输出方式
+
+    /// A full picker page instead of a small trailing menu. As more instrument profiles are added,
+    /// the grouped list stays readable and the selected mode is obvious.
+    fileprivate func outputModePage() -> SettingsPageController {
+        page(CWL("输出模式")) { [unowned self] in
+            var sections: [SettingsSection] = []
+            if running {
+                sections.append(SettingsSection(footer: editingLockedFooter ?? CWL("停止当前会话后才能切换输出模式。"), []))
             }
+            sections.append(SettingsSection(CWL("通用"), self.genericOutputModes.map { self.outputModeRow($0) }))
+            for (title, modes) in self.headUnitOutputGroups {
+                sections.append(SettingsSection(title, modes.map { self.outputModeRow($0) }))
+            }
+            sections.append(SettingsSection(footer: CWL("输出模式会随当前 Wi-Fi 保存；切换已保存网络时会一并切换。后续适配的车型会继续加入此页。"), []))
             return sections
         }
     }
 
-    // MARK: 输出方式
+    private func outputModeRow(_ mode: HeadUnitOutput) -> SettingsRow {
+        var row = SettingsRow.action(mode.title) { [weak self] in
+            guard let self else { return }
+            guard !self.running else {
+                self.alert(CWL("请先停止 CarPlay"), CWL("停止当前会话后才能切换输出模式。"))
+                return
+            }
+            guard self.outputMode != mode else { return }
+            self.headUnitOutput.selectedSegmentIndex = mode.menuIndex
+            self.headUnitOutputChanged()
+        }
+        row.checked = { [weak self] in self?.outputMode == mode }
+        return row
+    }
 
     fileprivate func headUnitPage() -> SettingsPageController {
         page(CWL("输出设置")) { [unowned self] in
