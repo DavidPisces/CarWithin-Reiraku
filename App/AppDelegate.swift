@@ -12,11 +12,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var receiverController: ReceiverViewController?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
-        let navigation = UINavigationController(rootViewController: ReceiverViewController())
+        let controller = ReceiverViewController()
+        receiverController = controller
+        let navigation = UINavigationController(rootViewController: controller)
         let appearance = UINavigationBarAppearance()
         appearance.configureWithDefaultBackground()
         appearance.titleTextAttributes = [.foregroundColor: UIColor.label]
@@ -26,5 +29,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = navigation
         window.makeKeyAndVisible()
         self.window = window
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        // PiP must not outlive the view that owns its content source.
+        receiverController?.sceneWillDisconnect()
+        receiverController = nil
     }
 }

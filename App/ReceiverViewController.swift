@@ -103,6 +103,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// 0 = off, 1 = when leaving the app, 2 = as soon as CarPlay shows.
     private let pictureInPictureTiming = ChoiceMenu(items: [CWL("关闭"), CWL("离开 App 时"), CWL("出画面后立即")])
     private var didRequestImmediatePiP = false
+    /// A PiP restore request should not re-parent the sample-buffer layer until AVKit has
+    /// finished its stop animation.
+    private var hideFullscreenAfterPictureInPicture = false
     /// What the running session was started with; compared against what the head unit reports.
     private var liveDisplay: DisplayPlan?
     /// Screen reported by a browser in this run; it wins over the saved default.
@@ -384,7 +387,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// Local frames were dropped in the background; the display needs a new keyframe on return.
     private var skippedLocalVideo = false
     /// The session survives backgrounding through PiP or the silent keep-alive audio.
-    private var canRunInBackground: Bool { keepAlive.isRunning || pictureInPicture.canKeepSessionInBackground }
+    private var canRunInBackground: Bool { keepAlive.isActuallyPlaying || pictureInPicture.canKeepSessionInBackground }
     private let fullscreenButton = UIButton(type: .system)
     private let videoActions = UIStackView()
     private let passwordStatus = StatusLabel()
@@ -813,23 +816,31 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         pictureInPicture.onLog = { [weak self] in self?.log($0) }
         pictureInPicture.onFailure = { [weak self] in
             guard let self, self.running else { return }
+            self.didRequestImmediatePiP = false
             if UIApplication.shared.applicationState == .background {
-                if !self.keepAlive.isRunning { self.stop() }
+                self.handlePictureInPictureEndedInBackground()
             } else {
                 self.statusLabel.text = CWL("画中画未开启，可点「画中画」重试")
             }
         }
         pictureInPicture.onStopped = { [weak self] in
             guard let self, self.running else { return }
+            self.didRequestImmediatePiP = false
             if UIApplication.shared.applicationState == .background {
-                if !self.keepAlive.isRunning { self.stop() }
+                self.handlePictureInPictureEndedInBackground()
             } else {
                 self.resumeLocalVideo()
+                if self.hideFullscreenAfterPictureInPicture {
+                    self.hideFullscreenAfterPictureInPicture = false
+                    self.hideFullscreen()
+                }
             }
         }
         keepAlive.onLog = { [weak self] in self?.log($0) }
         pictureInPicture.onRestore = { [weak self] in
-            self?.hideFullscreen()
+            // Do not remove/re-add the PiP content source's layer while the restore animation is
+            // running; finish it after didStop (onStopped) or when the app becomes active.
+            self?.hideFullscreenAfterPictureInPicture = true
         }
         receiver.onFailure = { [weak self] in self?.stop() }
         bluetooth.onFailure = { [weak self] message in
@@ -1070,7 +1081,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     @objc private func keepAliveChanged() {
         UserDefaults.standard.set(keepAliveSwitch.isOn, forKey: "backgroundKeepAlive")
         if !keepAliveSwitch.isOn { keepAlive.stop() }
-        else if running, UIApplication.shared.applicationState == .active { keepAlive.start() }
+        else if running, UIApplication.shared.applicationState == .active { keepAlive.ensurePlaying() }
     }
     @objc private func appearanceChanged() {
         UserDefaults.standard.set(appearanceControl.selectedSegmentIndex, forKey: "carPlayAppearance")
@@ -1359,6 +1370,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     @objc private func showFullscreen() {
         guard displayedVideo, fullscreenContainer == nil else { return }
+        guard !pictureInPicture.isActive else {
+            statusLabel.text = CWL("请先关闭画中画，再切换全屏")
+            return
+        }
         view.endEditing(true)
         NSLayoutConstraint.deactivate(inlineVideoConstraints)
         videoSurface.removeFromSuperview()
@@ -1430,8 +1445,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    @objc private func hideFullscreen() {
+    @objc private func hideFullscreen() { hideFullscreenNow(force: false) }
+
+    private func hideFullscreenNow(force: Bool) {
         guard let container = fullscreenContainer else { return }
+        guard force || !pictureInPicture.isActive else {
+            statusLabel.text = CWL("请先关闭画中画，再退出全屏")
+            return
+        }
         fullscreenFadeTimer?.invalidate()
         fullscreenFadeTimer = nil
         fullscreenExitButton = nil
@@ -1877,10 +1898,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         sessionHasVehicleButton = false
         screenAdaptation?.cancel(); screenAdaptation = nil
         reportedScreen = nil; primaryViewer = nil; pendingRestartReason = nil
-        pictureInPicture.stop(); keepAlive.stop(); skippedLocalVideo = false
-        hideFullscreen(); videoActions.isHidden = true; controlBar.isHidden = true
+        hideFullscreenAfterPictureInPicture = false
+        pictureInPicture.stop { [weak self] in
+            guard let self else { return }
+            // A new session may have started while PiP was stopping; do not tear down its audio
+            // or its freshly attached sample-buffer layer in that case.
+            if !self.running { self.keepAlive.stop() }
+            // Run on the next runloop: AVKit may still be finishing its stop animation.
+            DispatchQueue.main.async { self.finishLocalVideoTeardown() }
+        }
+        skippedLocalVideo = false
+        videoActions.isHidden = true; controlBar.isHidden = true
         displayedVideo = false; didRequestImmediatePiP = false
-        videoSurface.reset(); inlineVideoContainer.isHidden = true
         receiver.onListening = nil; bluetooth.stop(); sameDevice.stop(); controlBrowser.stop(); receiver.stop()
         receiverBrowser.stop()
         modeControl.isEnabled = true
@@ -1888,6 +1917,52 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         modeChanged()
         statusLabel.text = identity == nil ? CWL("需要导入 MFi 身份") : CWL("已停止")
         log(CWL("CarPlay 接收已停止"))
+    }
+
+    /// PiP ended while the app is in the background. Do not tear down CarPlay just because the
+    /// PiP window closed: without keep-alive the system will suspend anyway, and tearing down
+    /// turns a transient PiP failure into a dead session. Verify the audio keep-alive first.
+    private func handlePictureInPictureEndedInBackground() {
+        guard running else { return }
+        log(CWL("画中画后台结束：保活开关={1}，实际播放={2}，App={3}", [String(describing: keepAliveSwitch.isOn), String(describing: keepAlive.isActuallyPlaying), String(describing: UIApplication.shared.applicationState.rawValue)]))
+        if keepAliveSwitch.isOn {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.running, !self.pictureInPicture.canKeepSessionInBackground else { return }
+                let playing = self.keepAlive.ensurePlaying()
+                self.log(CWL("画中画结束后台保活复核：实际播放={1}", [String(describing: playing)]))
+                if !playing && !self.keepAlive.isActuallyPlaying {
+                    self.log(CWL("画中画已关闭且后台保活未实际播放；iOS 可能稍后挂起 App"))
+                }
+            }
+            return
+        }
+        guard !keepAlive.isActuallyPlaying else { return }
+        // No background mode remains; leave AVKit's callback before stopping the session.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.running else { return }
+            self.stop()
+        }
+    }
+
+    private func finishLocalVideoTeardown(attempt: Int = 0) {
+        guard !running else { return }
+        guard !pictureInPicture.isActive else {
+            guard attempt < 8 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.finishLocalVideoTeardown(attempt: attempt + 1)
+            }
+            return
+        }
+        hideFullscreenNow(force: true)
+        videoSurface.reset()
+        inlineVideoContainer.isHidden = true
+    }
+
+    /// Called by SceneDelegate when the scene is torn down. Stop PiP before the layer/VC dies.
+    func sceneWillDisconnect() {
+        if running { stop() }
+        pictureInPicture.stop()
+        keepAlive.stop()
     }
 
     private func clearStartupHint() {
@@ -2031,19 +2106,24 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     @objc private func willResignActive() {
         guard running else { return }
-        // Normally already running; retry if foreground activation failed.
-        if keepAliveSwitch.isOn { keepAlive.start() }
+        log(CWL("即将失去活跃：画中画活动={1}，启动中={2}，保活实际播放={3}", [String(describing: pictureInPicture.isActive), String(describing: pictureInPicture.isStarting), String(describing: keepAlive.isActuallyPlaying)]))
+        // Normally already running; verify that it is still actually playing.
+        if keepAliveSwitch.isOn { keepAlive.ensurePlaying() }
         if pausesLocalPreviewWhenInactive {
             receiver.setLocalVideoEnabled(false)
             skippedLocalVideo = true
-            pictureInPicture.stop()
-            videoSurface.suspendForExternalOutput()
+            pictureInPicture.stop { [weak self] in
+                DispatchQueue.main.async { self?.videoSurface.suspendForExternalOutput() }
+            }
             log("极核仪表继续输出，手机预览已暂停；启用 BMS 卡片时使用兼容转码")
             return
         }
         pictureInPicture.awaitAutomaticStart()
     }
     @objc private func becameActive() {
+        if running {
+            log(CWL("已回到前台：画中画活动={1}，保活实际播放={2}", [String(describing: pictureInPicture.isActive), String(describing: keepAlive.isActuallyPlaying)]))
+        }
         refreshNetworkAddresses()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.checkForUpdates(manual: false)
@@ -2053,7 +2133,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if running { UIApplication.shared.isIdleTimerDisabled = true }
         resumeLocalVideo()
         pictureInPicture.sourceMayBeReady()
-        if running, keepAliveSwitch.isOn { keepAlive.start() }
+        pictureInPicture.contentDidChange()
+        if running, keepAliveSwitch.isOn { keepAlive.ensurePlaying() }
+        if hideFullscreenAfterPictureInPicture, !pictureInPicture.isActive {
+            hideFullscreenAfterPictureInPicture = false
+            hideFullscreen()
+        }
+        // Re-arm automatic PiP without immediately re-opening a window the user just closed.
+        updatePictureInPicturePolicy(startImmediately: false)
         if let reason = pendingRestartReason {
             pendingRestartReason = nil
             restartCarPlay(reason: reason, forPerformance: true)
@@ -2069,14 +2156,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         updatePictureInPicturePolicy()
     }
 
-    private func updatePictureInPicturePolicy() {
-        if outputMode == .zeehoSEPlus {
+    private func updatePictureInPicturePolicy(startImmediately: Bool = true) {
+        // Instrument modes that intentionally pause local preview never use PiP.
+        if pausesLocalPreviewWhenInactive {
             pictureInPicture.setAutomatic(false)
             return
         }
         let timing = pictureInPictureTiming.selectedSegmentIndex
         pictureInPicture.setAutomatic(running && displayedVideo && timing != 0)
-        guard running, displayedVideo, timing == 2, !didRequestImmediatePiP,
+        guard startImmediately, running, displayedVideo, timing == 2, !didRequestImmediatePiP,
               presentedViewController == nil else { return }
         didRequestImmediatePiP = true
         _ = pictureInPicture.start()
@@ -2191,9 +2279,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard running else { return }
         // willResignActive may have failed to start it (e.g. the session was busy); try once more
         // before deciding the session cannot survive in the background.
-        if keepAliveSwitch.isOn, !keepAlive.isRunning, keepAlive.start() { log(CWL("后台保持在进入后台时重试成功")) }
+        if keepAliveSwitch.isOn, !keepAlive.isActuallyPlaying, keepAlive.ensurePlaying() {
+            log(CWL("后台保持在进入后台时重试成功"))
+        }
         if canRunInBackground {
-            log(keepAlive.isRunning ? CWL("App 已进入后台，CarPlay 继续运行") : CWL("App 已进入后台，由画中画保持运行"))
+            log(keepAlive.isActuallyPlaying ? CWL("App 已进入后台，CarPlay 继续运行") : CWL("App 已进入后台，由画中画保持运行"))
         } else {
             log(CWL("App 已进入后台且没有画中画或后台保持，iOS 会挂起 App，已停止 CarPlay"))
             stop()
