@@ -2,6 +2,18 @@ import UIKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Rotate the previous session before any view controller can log. A session that did not
+        // write its end marker is kept as crashed-*.log for the next export.
+        LocalDiagnosticLog.beginSession()
+        return true
+    }
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        LocalDiagnosticLog.endSession(reason: "applicationWillTerminate")
+    }
+
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: "Receiver", sessionRole: connectingSceneSession.role)
@@ -35,5 +47,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // PiP must not outlive the view that owns its content source.
         receiverController?.sceneWillDisconnect()
         receiverController = nil
+        LocalDiagnosticLog.endSession(reason: "sceneDidDisconnect")
     }
 }

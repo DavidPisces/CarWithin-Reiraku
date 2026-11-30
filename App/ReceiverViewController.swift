@@ -1,4 +1,5 @@
 import UIKit
+import Darwin
 import SwiftUI
 import Combine
 import AVKit
@@ -277,6 +278,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private lazy var pictureInPicture = CarPlayPictureInPicture(surface: videoSurface)
     private let keepAlive = BackgroundKeepAlive()
     private let keepAliveSwitch = UISwitch()
+    private let debugLogSwitch = UISwitch()
     private let headUnitOutput = ChoiceMenu(items: HeadUnitOutput.menuOrder.map(\.title))
     private enum HeadUnitOutput: Int {
         // Persisted in headUnitOutputV2. Append new modes after existing values.
@@ -405,6 +407,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var checkingForUpdates = false
     private var updateCheckTask: Task<Void, Never>?
     private var updateTimer: Timer?
+    private var memoryTimer: Timer?
     private weak var updateSheet: UIViewController?
     private var updateSheetAutomatic = false
     private static let projectURL = URL(string: "https://github.com/xmz28/CarWithin")!
@@ -905,14 +908,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(foregrounded), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(memoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(airPlayAudioRouteChanged),
             name: AVAudioSession.routeChangeNotification, object: nil)
         updateTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.checkForUpdates(manual: false)
         }
+        memoryTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.logMemoryFootprint()
+        }
     }
     deinit {
         instrumentAutoStartTimer?.invalidate()
+        memoryTimer?.invalidate()
         wifiPathMonitor.cancel()
         networkStartupTask?.cancel()
     }
@@ -1082,6 +1090,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         UserDefaults.standard.set(keepAliveSwitch.isOn, forKey: "backgroundKeepAlive")
         if !keepAliveSwitch.isOn { keepAlive.stop() }
         else if running, UIApplication.shared.applicationState == .active { keepAlive.ensurePlaying() }
+    }
+
+    @objc private func debugLogChanged() {
+        LocalDiagnosticLog.setDebugMode(debugLogSwitch.isOn)
+        log(CWL("调试日志保留已{1}", [debugLogSwitch.isOn ? CWL("开启") : CWL("关闭")]))
+        reloadVisibleSettings()
     }
     @objc private func appearanceChanged() {
         UserDefaults.standard.set(appearanceControl.selectedSegmentIndex, forKey: "carPlayAppearance")
@@ -2289,6 +2303,22 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             stop()
         }
     }
+    @objc private func memoryWarning() {
+        log(CWL("收到系统内存警告"))
+    }
+
+    private func logMemoryFootprint() {
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return }
+        log(CWL("内存占用：{1} MB", [String(describing: info.resident_size / 1_048_576)]))
+    }
+
     @objc private func copyLog() { UIPasteboard.general.string = lines.joined(separator: "\n") }
     private func log(_ message: String) {
         let timestamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
@@ -2372,6 +2402,8 @@ extension ReceiverViewController {
         pictureInPictureTiming.addTarget(self, action: #selector(pictureInPictureTimingChanged), for: .valueChanged)
         keepAliveSwitch.isOn = defaults.object(forKey: "backgroundKeepAlive") as? Bool ?? true
         keepAliveSwitch.addTarget(self, action: #selector(keepAliveChanged), for: .valueChanged)
+        debugLogSwitch.isOn = LocalDiagnosticLog.isDebugModeEnabled
+        debugLogSwitch.addTarget(self, action: #selector(debugLogChanged), for: .valueChanged)
         let savedOutput = defaults.object(forKey: "headUnitOutputV2") as? Int
         let previousOutput = defaults.object(forKey: "headUnitOutput") as? Int
         let legacyOutput: HeadUnitOutput = defaults.bool(forKey: "carLifeEnabled") ? .carLife : .browser
@@ -3526,19 +3558,30 @@ extension ReceiverViewController {
         let controller = page(CWL("日志")) { [unowned self] in
             [
                 SettingsSection(footer: CWL("最近 200 条，不含 Wi-Fi 密码和 MFi 私钥。"), [.view(logView)]),
-                SettingsSection([.action(CWL("复制日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
-                    self.copyLog(); self.alert(CWL("已复制"), CWL("日志已复制到剪贴板。"))
-                }, .action(CWL("导出诊断日志"), icon: ("square.and.arrow.up", .systemBlue)) { [unowned self] in
-                    LocalDiagnosticLog.export { [weak self] url in
-                        guard let self, let url else { return }
-                        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                        sheet.popoverPresentationController?.sourceView = self.view
-                        sheet.popoverPresentationController?.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)
-                        var presenter: UIViewController = self
-                        while let next = presenter.presentedViewController { presenter = next }
-                        presenter.present(sheet, animated: true)
+                SettingsSection(CWL("调试与日志保留"), footer: CWL("开启调试模式后，每条日志同步写入存储，崩溃前的内容不容易丢；每次启动会单独保留一份会话日志，未正常结束的会话标记为 crashed。关闭时仍保留最近几次会话，但写入是异步的。导出诊断日志会包含所有已保留会话。"), [
+                    .control(CWL("调试模式（同步写盘）"), icon: ("ladybug.fill", .systemRed), debugLogSwitch),
+                    .info(CWL("已保留会话"), CWL("{1} 个", [String(describing: LocalDiagnosticLog.savedSessionCount)])),
+                    .info(CWL("最近崩溃日志"), LocalDiagnosticLog.lastCrashSessionName ?? CWL("无")),
+                    .action(CWL("导出诊断日志"), icon: ("square.and.arrow.up", .systemBlue)) { [unowned self] in
+                        LocalDiagnosticLog.export { [weak self] url in
+                            guard let self, let url else { return }
+                            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                            sheet.popoverPresentationController?.sourceView = self.view
+                            sheet.popoverPresentationController?.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)
+                            var presenter: UIViewController = self
+                            while let next = presenter.presentedViewController { presenter = next }
+                            presenter.present(sheet, animated: true)
+                        }
+                    },
+                    .action(CWL("清理已保留的会话日志"), icon: ("trash.fill", .systemRed), destructive: true) { [unowned self] in
+                        LocalDiagnosticLog.clearSessions()
+                        self.reloadVisibleSettings()
+                        self.alert(CWL("已清理"), CWL("已保留的会话日志已删除，当前会话日志保留。"))
+                    },
+                    .action(CWL("复制当前日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
+                        self.copyLog(); self.alert(CWL("已复制"), CWL("日志已复制到剪贴板。"))
                     }
-                }])
+                ])
             ]
         }
         logView.constraints.filter { $0.firstAttribute == .height }.forEach { $0.constant = 380 }

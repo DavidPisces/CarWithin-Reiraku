@@ -22471,6 +22471,193 @@
           }
         }
       }
+    },
+    "调试与日志保留" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debugging & Log Retention"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调试与日志保留"
+          }
+        }
+      }
+    },
+    "调试模式（同步写盘）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debug Mode (Sync Writes)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调试模式（同步写盘）"
+          }
+        }
+      }
+    },
+    "已保留会话" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved Sessions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保留会话"
+          }
+        }
+      }
+    },
+    "最近崩溃日志" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Latest Crash Log"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近崩溃日志"
+          }
+        }
+      }
+    },
+    "{1} 个" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{1} saved"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{1} 个"
+          }
+        }
+      }
+    },
+    "调试日志保留已{1}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debug log retention: {1}"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调试日志保留已{1}"
+          }
+        }
+      }
+    },
+    "清理已保留的会话日志" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear Saved Session Logs"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理已保留的会话日志"
+          }
+        }
+      }
+    },
+    "已保留的会话日志已删除，当前会话日志保留。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved session logs were deleted; the current session log is kept."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保留的会话日志已删除，当前会话日志保留。"
+          }
+        }
+      }
+    },
+    "复制当前日志" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Current Log"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制当前日志"
+          }
+        }
+      }
+    },
+    "已清理" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cleared"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已清理"
+          }
+        }
+      }
+    },
+    "开启调试模式后，每条日志同步写入存储，崩溃前的内容不容易丢；每次启动会单独保留一份会话日志，未正常结束的会话标记为 crashed。关闭时仍保留最近几次会话，但写入是异步的。导出诊断日志会包含所有已保留会话。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With debug mode on, every line is written and synchronized immediately, so the last lines are less likely to be lost in a crash. Each launch keeps a separate session log; sessions without a clean end are marked crashed. With it off, recent sessions are still kept but writes are asynchronous. Exporting diagnostics includes all retained sessions."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启调试模式后，每条日志同步写入存储，崩溃前的内容不容易丢；每次启动会单独保留一份会话日志，未正常结束的会话标记为 crashed。关闭时仍保留最近几次会话，但写入是异步的。导出诊断日志会包含所有已保留会话。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
